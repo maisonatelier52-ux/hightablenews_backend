@@ -3,6 +3,7 @@ const asyncHandler = require("../utils/asyncHandler");
 const ApiError = require("../utils/ApiError");
 const { sendSuccess } = require("../utils/apiResponse");
 const AdminUser = require("../models/AdminUser");
+const { defaultPermissions } = require("../utils/permissions");
 
 function signToken(id, role) {
   return jwt.sign({ id, role }, process.env.JWT_SECRET, {
@@ -33,7 +34,11 @@ const loginAdmin = asyncHandler(async (req, res) => {
   admin.lastLoginAt = new Date();
   await admin.save();
 
-  const token = signToken(admin._id, "admin");
+  // Real role ("admin" | "superadmin") goes on the token so both the
+  // backend (adminVerify) and the Next.js edge middleware can tell an
+  // admin token from anything else — fine-grained page access still comes
+  // from admin.permissions on every authenticated request, not the token.
+  const token = signToken(admin._id, admin.role);
 
   return sendSuccess(res, {
     message: "Login successful",
@@ -48,11 +53,12 @@ const getMe = asyncHandler(async (req, res) => {
   return sendSuccess(res, { data: req.admin.toSafeObject() });
 });
 
-// @desc    Register a new admin (only usable by an existing admin)
+// @desc    Register a new admin-panel user (super admin only — mirrors the
+//          Users page "Add User" action for API/script access)
 // @route   POST /api/auth/register
-// @access  Private (admin)
+// @access  Private (superadmin)
 const registerAdmin = asyncHandler(async (req, res) => {
-  const { name, email, password, role } = req.body;
+  const { name, email, password, role, permissions } = req.body;
   if (!name || !email || !password) {
     throw new ApiError(400, "Name, email and password are required");
   }
@@ -60,11 +66,15 @@ const registerAdmin = asyncHandler(async (req, res) => {
   const exists = await AdminUser.findOne({ email: email.toLowerCase().trim() });
   if (exists) throw new ApiError(409, "An admin with this email already exists");
 
+  const finalRole = role === "superadmin" ? "superadmin" : "admin";
+
   const admin = await AdminUser.create({
     name,
     email: email.toLowerCase().trim(),
     password,
-    role: role === "editor" ? "editor" : "admin",
+    role: finalRole,
+    permissions: finalRole === "superadmin" ? defaultPermissions(true) : permissions,
+    createdBy: req.admin._id,
   });
 
   return sendSuccess(res, {

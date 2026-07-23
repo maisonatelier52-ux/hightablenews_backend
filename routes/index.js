@@ -2,6 +2,7 @@ const express = require("express");
 
 const authRoutes = require("./authRoutes");
 const userRoutes = require("./userRoutes");
+const adminUserRoutes = require("./adminUserRoutes");
 const mediaRoutes = require("./mediaRoutes");
 
 const categoryRoutes = require("./categoryRoutes");
@@ -60,5 +61,7 @@ router.use("/admin/pages", pageRoutes.adminRouter);
 router.use("/admin/settings", settingsRoutes.adminRouter);
 router.use("/admin/subscribers", subscriberRoutes.adminRouter);
 router.use("/admin/dashboard", dashboardRoutes.adminRouter);
+// Admin-panel user management (Users page) — super admin only, gated inside the router.
+router.use("/admin/users", adminUserRoutes);
 
 module.exports = router;
