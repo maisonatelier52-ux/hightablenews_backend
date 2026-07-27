@@ -1,5 +1,18 @@
 const mongoose = require("mongoose");
 
+const SOCIAL_PLATFORMS = [
+  "instagram",
+  "twitter",
+  "facebook",
+  "linkedin",
+  "youtube",
+  "tiktok",
+  "medium",
+  "substack",
+  "reddit",
+  "pinterest",
+];
+
 const settingsSchema = new mongoose.Schema(
   {
     key: { type: String, required: true, unique: true, default: "site" },
@@ -12,12 +25,24 @@ const settingsSchema = new mongoose.Schema(
       ogImage: { type: String, default: "" },
       keywords: [{ type: String }],
     },
+    // A dynamic list rather than fixed keys, so the admin can add/remove any
+    // number of social media entries from the Settings page. `platform` is
+    // the icon/key used to match this entry up in the Header Builder and
+    // Footer Builder's social icon pickers (see lib/socialPlatforms.js on
+    // the frontend for the supported list). Only entries with a non-empty
+    // `url` are offered as selectable icons on those builder pages.
     socialLinks: {
-      twitter: { type: String, default: "" },
-      facebook: { type: String, default: "" },
-      instagram: { type: String, default: "" },
-      linkedin: { type: String, default: "" },
-      youtube: { type: String, default: "" },
+      type: [
+        {
+          platform: {
+            type: String,
+            required: true,
+            enum: SOCIAL_PLATFORMS,
+          },
+          url: { type: String, default: "", trim: true },
+        },
+      ],
+      default: [],
     },
     contact: {
       email: { type: String, default: "" },
@@ -29,22 +54,15 @@ const settingsSchema = new mongoose.Schema(
     },
 
     // ── SEO: robots.txt ──────────────────────────────────────────────────
-    // "auto" builds a sensible default (allow all, disallow /admin, link to
-    // the sitemap). "custom" serves `robotsCustomContent` verbatim, letting
-    // the admin fully control the file from the panel.
     robotsMode: { type: String, enum: ["auto", "custom"], default: "auto" },
     robotsCustomContent: { type: String, default: "" },
     robotsDisallow: { type: [String], default: ["/admin"] },
 
     // ── SEO: sitemap.xml ─────────────────────────────────────────────────
-    // Auto-generated from published Articles/Categories/Authors/Pages.
-    // `sitemapExcludedPaths` lets the admin hide specific URLs (by path,
-    // e.g. "/some-old-page"), and `sitemapExtraUrls` lets them add ones the
-    // generator wouldn't otherwise know about.
     sitemapExcludedPaths: { type: [String], default: [] },
     sitemapExtraUrls: [
       {
-        loc: { type: String, required: true }, // path, e.g. "/careers"
+        loc: { type: String, required: true },
         changefreq: {
           type: String,
           enum: ["always", "hourly", "daily", "weekly", "monthly", "yearly", "never"],
@@ -56,5 +74,26 @@ const settingsSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+// Safety net: no matter where the write comes from (admin UI, a script, a
+// legacy/partial document already in the DB), strip out any socialLinks
+// entry that doesn't have a valid, non-empty `platform` *before* Mongoose's
+// own field-level validators run. Previously a single malformed entry (e.g.
+// `{ url: "" }` with no platform) would fail validation for the ENTIRE
+// document and block saving the whole settings form.
+settingsSchema.pre("validate", function (next) {
+  if (Array.isArray(this.socialLinks)) {
+    this.socialLinks = this.socialLinks.filter(
+      (s) =>
+        s &&
+        typeof s.platform === "string" &&
+        s.platform.trim() !== "" &&
+        SOCIAL_PLATFORMS.includes(s.platform.trim())
+    );
+  }
+  next();
+});
+
+settingsSchema.statics.SOCIAL_PLATFORMS = SOCIAL_PLATFORMS;
 
 module.exports = mongoose.model("Settings", settingsSchema);

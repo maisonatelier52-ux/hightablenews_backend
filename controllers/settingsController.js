@@ -12,6 +12,31 @@ async function getOrCreateSettings() {
   return settings;
 }
 
+/**
+ * Normalizes whatever the client sent for socialLinks into a clean
+ * [{ platform, url }] array:
+ *   - drops anything that isn't a valid, supported platform key
+ *   - trims the url, defaulting to ""
+ *   - drops duplicate platforms (keeps the last one sent)
+ * This is what actually prevents the
+ * "socialLinks.0.platform: Path `platform` is required" crash — instead of
+ * passing a possibly-malformed array straight to `settings.save()`, we
+ * clean it here first so a bad/incomplete row is silently dropped rather
+ * than failing the whole request.
+ */
+function sanitizeSocialLinks(input) {
+  if (!Array.isArray(input)) return [];
+  const byPlatform = new Map();
+  for (const entry of input) {
+    if (!entry || typeof entry.platform !== "string") continue;
+    const platform = entry.platform.trim();
+    if (!platform || !Settings.SOCIAL_PLATFORMS.includes(platform)) continue;
+    const url = typeof entry.url === "string" ? entry.url.trim() : "";
+    byPlatform.set(platform, { platform, url });
+  }
+  return Array.from(byPlatform.values());
+}
+
 // @desc    Get site settings
 // @route   GET /api/settings         (public)
 // @route   GET /api/admin/settings   (admin)
@@ -37,7 +62,10 @@ const updateSettings = asyncHandler(async (req, res) => {
   if (logo !== undefined) settings.logo = logo;
   if (favicon !== undefined) settings.favicon = favicon;
   if (seoDefaults !== undefined) settings.seoDefaults = { ...settings.seoDefaults, ...seoDefaults };
-  if (socialLinks !== undefined) settings.socialLinks = { ...settings.socialLinks, ...socialLinks };
+  // socialLinks is a list now (not a fixed-key object), so it's replaced
+  // wholesale rather than shallow-merged — but sanitized first so a bad
+  // or incomplete entry from the client can never fail the whole save.
+  if (socialLinks !== undefined) settings.socialLinks = sanitizeSocialLinks(socialLinks);
   if (contact !== undefined) settings.contact = { ...settings.contact, ...contact };
   if (analytics !== undefined) settings.analytics = { ...settings.analytics, ...analytics };
   if (robotsMode !== undefined) settings.robotsMode = robotsMode;
