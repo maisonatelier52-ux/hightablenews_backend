@@ -17,8 +17,15 @@ const articleSchema = new mongoose.Schema(
     mainImage: { type: String, default: "" }, // Cloudinary URL
     gallery: [{ type: String }],
 
-    status: { type: String, enum: ["draft", "published"], default: "draft" },
+    status: { type: String, enum: ["draft", "published", "scheduled"], default: "draft" },
     isPublished: { type: Boolean, default: false },
+    // When status === "scheduled", this is the exact date/time the article
+    // should automatically flip to "published". Ignored otherwise. See
+    // utils/scheduledPublisher.js for the sweep that promotes due articles,
+    // which runs both on a timer (server.js) and defensively on every
+    // public read (articleController.js) so a scheduled article always
+    // appears exactly on time regardless of server uptime patterns.
+    scheduledFor: { type: Date, default: null },
     newsType: { type: String, default: "news" },
     readTime: { type: String, default: "" },
     date: { type: Date, default: Date.now },

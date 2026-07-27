@@ -10,6 +10,7 @@ const connectDB = require("./config/db");
 const routes = require("./routes/index");
 const errorHandler = require("./middleware/errorHandler");
 const notFound = require("./middleware/notFound");
+const { publishDueScheduledArticles } = require("./utils/scheduledPublisher");
 
 const app = express();
 
@@ -74,5 +75,17 @@ const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
   console.log(`🚀 Server running in ${process.env.NODE_ENV || "development"} mode on port ${PORT}`);
 });
+
+// ─── Scheduled article publisher ─────────────────────────────────────────
+// Every minute, promote any article whose status is "scheduled" and whose
+// scheduledFor date/time has arrived to "published". Runs independently of
+// site traffic (the article controller also does this defensively on every
+// public read — see utils/scheduledPublisher.js — but this timer is what
+// guarantees it happens even if nobody visits the site at that exact
+// moment).
+const SCHEDULED_PUBLISH_INTERVAL_MS = 60 * 1000;
+setInterval(() => {
+  publishDueScheduledArticles();
+}, SCHEDULED_PUBLISH_INTERVAL_MS);
 
 module.exports = app;

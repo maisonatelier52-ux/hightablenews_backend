@@ -3,7 +3,7 @@ const ApiError = require("../utils/ApiError");
 const { sendSuccess } = require("../utils/apiResponse");
 const Media = require("../models/Media");
 const cloudinary = require("../config/cloudinary");
-const { compressAndUploadToCloudinary } = require("../middleware/imageUpload");
+const { compressAndUploadToCloudinary, uploadFaviconToCloudinary } = require("../middleware/imageUpload");
 
 // @desc    Upload one or more media files (converted to WEBP, compressed under 100KB)
 // @route   POST /api/admin/media/upload
@@ -36,6 +36,32 @@ const uploadMedia = asyncHandler(async (req, res) => {
     statusCode: 201,
     message: `${uploaded.length} file(s) uploaded`,
     data: uploaded.length === 1 ? uploaded[0] : uploaded,
+  });
+});
+
+// @desc    Upload a favicon (.ico, stored as-is — no WEBP conversion)
+// @route   POST /api/admin/media/upload-favicon
+// @access  Private (admin)
+const uploadFavicon = asyncHandler(async (req, res) => {
+  if (!req.file) throw new ApiError(400, "No favicon file provided");
+
+  const { result, size } = await uploadFaviconToCloudinary(req.file, "hightablenews/favicon");
+  const media = await Media.create({
+    url: result.url,
+    secureUrl: result.secure_url,
+    publicId: result.public_id,
+    type: "image",
+    format: "ico",
+    size,
+    originalName: req.file.originalname,
+    folder: "hightablenews/favicon",
+    uploadedBy: req.admin?._id,
+  });
+
+  return sendSuccess(res, {
+    statusCode: 201,
+    message: "Favicon uploaded",
+    data: media,
   });
 });
 
@@ -77,4 +103,4 @@ const deleteMedia = asyncHandler(async (req, res) => {
   return sendSuccess(res, { message: "Media deleted" });
 });
 
-module.exports = { uploadMedia, getMedia, deleteMedia };
+module.exports = { uploadMedia, uploadFavicon, getMedia, deleteMedia };

@@ -91,4 +91,51 @@ async function compressAndUploadToCloudinary(file, folder = "hightablenews/media
   return { result, size: webpBuffer.length };
 }
 
-module.exports = { upload, compressAndUploadToCloudinary, ALLOWED_MIME_TYPES, TARGET_MAX_BYTES };
+// ─── Favicon upload: .ico only, uploaded AS-IS (no WEBP conversion) ────────
+// Favicons must stay in .ico format (browsers/OS tab-bar chrome expect it),
+// and the admin was told size doesn't matter, so this deliberately skips
+// the sharp/WEBP pipeline above and just streams the original bytes to
+// Cloudinary as a raw asset.
+const FAVICON_MIME_TYPES = [
+  "image/x-icon",
+  "image/vnd.microsoft.icon",
+  "application/octet-stream", // some browsers send generic .ico uploads as this
+];
+const MAX_FAVICON_SIZE_BYTES = 2 * 1024 * 1024; // 2MB is already generous for a favicon
+
+const faviconStorage = multer.memoryStorage();
+function faviconFileFilter(req, file, cb) {
+  const looksLikeIco = /\.ico$/i.test(file.originalname || "");
+  if (!FAVICON_MIME_TYPES.includes(file.mimetype) && !looksLikeIco) {
+    return cb(new ApiError(400, "Favicon must be a .ico file"));
+  }
+  cb(null, true);
+}
+const faviconUpload = multer({
+  storage: faviconStorage,
+  fileFilter: faviconFileFilter,
+  limits: { fileSize: MAX_FAVICON_SIZE_BYTES },
+});
+
+/** Uploads a .ico file to Cloudinary untouched (no resize/reformat). */
+async function uploadFaviconToCloudinary(file, folder = "hightablenews/favicon") {
+  if (!file || !file.buffer) {
+    throw new ApiError(400, "No file provided");
+  }
+  const result = await streamUpload(file.buffer, {
+    folder,
+    resource_type: "raw", // .ico isn't one of Cloudinary's transformable image formats
+    format: "ico",
+    use_filename: true,
+  });
+  return { result, size: file.buffer.length };
+}
+
+module.exports = {
+  upload,
+  compressAndUploadToCloudinary,
+  ALLOWED_MIME_TYPES,
+  TARGET_MAX_BYTES,
+  faviconUpload,
+  uploadFaviconToCloudinary,
+};

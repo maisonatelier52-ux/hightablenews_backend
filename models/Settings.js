@@ -22,7 +22,14 @@ const settingsSchema = new mongoose.Schema(
     seoDefaults: {
       metaTitle: { type: String, default: "" },
       metaDescription: { type: String, default: "" },
+      // Site-wide fallback OpenGraph image — used for any page (home,
+      // category, about, privacy policy, etc.) that doesn't set its own
+      // OG image. Uploaded as WEBP via /api/admin/media/upload.
       ogImage: { type: String, default: "" },
+      // Site-wide fallback Twitter Card image. If left empty, the frontend
+      // falls back to ogImage above, so admins only need to set this when
+      // they want a different image for Twitter specifically.
+      twitterImage: { type: String, default: "" },
       keywords: [{ type: String }],
     },
     // A dynamic list rather than fixed keys, so the admin can add/remove any

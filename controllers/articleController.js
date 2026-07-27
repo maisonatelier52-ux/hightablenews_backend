@@ -5,6 +5,7 @@ const Article = require("../models/Article");
 const Category = require("../models/Category");
 const { generateUniqueSlug } = require("../utils/slugify");
 const { logActivity } = require("../utils/activityLogger");
+const { publishDueScheduledArticles } = require("../utils/scheduledPublisher");
 
 async function articleSlugExists(slug, excludeId) {
   const query = { slug };
@@ -25,7 +26,7 @@ const populateOpts = [
 const createArticle = asyncHandler(async (req, res) => {
   const {
     title, excerpt, content, contentHtml, category, author, mainImage, gallery,
-    status, newsType, readTime, date, seo, pageBuilder,
+    status, scheduledFor, newsType, readTime, date, seo, pageBuilder,
     metaTitle, metaDescription, imageAlt, keywords, tags,
   } = req.body;
 
@@ -35,11 +36,23 @@ const createArticle = asyncHandler(async (req, res) => {
   const categoryExists = await Category.findById(category);
   if (!categoryExists) throw new ApiError(400, "Selected category does not exist");
 
+  // A "scheduled" article must carry a future publish date/time — without
+  // one there's nothing for the scheduler to act on, and it would just sit
+  // forever looking like it's queued.
+  if (status === "scheduled") {
+    if (!scheduledFor) throw new ApiError(400, "Scheduled publish date & time is required");
+    if (new Date(scheduledFor).getTime() <= Date.now()) {
+      throw new ApiError(400, "Scheduled publish date & time must be in the future");
+    }
+  }
+
   const slug = await generateUniqueSlug(req.body.slug || title, (s) => articleSlugExists(s));
 
   const article = await Article.create({
     title, slug, excerpt, content, contentHtml, category, author, mainImage,
-    gallery, status: status || "draft", newsType, readTime,
+    gallery, status: status || "draft",
+    scheduledFor: status === "scheduled" ? scheduledFor : null,
+    newsType, readTime,
     date: date || Date.now(), seo, pageBuilder,
     metaTitle, metaDescription, imageAlt, keywords, tags,
   });
@@ -48,7 +61,12 @@ const createArticle = asyncHandler(async (req, res) => {
 
   await logActivity({
     type: article.status === "published" ? "article.published" : "article.created",
-    message: `${article.status === "published" ? "published" : "created"} the article "${article.title}"`,
+    message:
+      article.status === "published"
+        ? `published the article "${article.title}"`
+        : article.status === "scheduled"
+        ? `scheduled the article "${article.title}" for ${new Date(article.scheduledFor).toLocaleString()}`
+        : `created the article "${article.title}"`,
     req,
     entityId: article._id,
     entityType: "Article",
@@ -99,9 +117,17 @@ const updateArticle = asyncHandler(async (req, res) => {
 
   const {
     title, slug, excerpt, content, contentHtml, category, author, mainImage,
-    gallery, status, newsType, readTime, date, seo, pageBuilder,
+    gallery, status, scheduledFor, newsType, readTime, date, seo, pageBuilder,
     metaTitle, metaDescription, imageAlt, keywords, tags,
   } = req.body;
+
+  if (status === "scheduled") {
+    const effectiveScheduledFor = scheduledFor !== undefined ? scheduledFor : article.scheduledFor;
+    if (!effectiveScheduledFor) throw new ApiError(400, "Scheduled publish date & time is required");
+    if (new Date(effectiveScheduledFor).getTime() <= Date.now()) {
+      throw new ApiError(400, "Scheduled publish date & time must be in the future");
+    }
+  }
 
   if (category) {
     const categoryExists = await Category.findById(category);
@@ -123,6 +149,11 @@ const updateArticle = asyncHandler(async (req, res) => {
   if (mainImage !== undefined) article.mainImage = mainImage;
   if (gallery !== undefined) article.gallery = gallery;
   if (status !== undefined) article.status = status;
+  if (scheduledFor !== undefined) article.scheduledFor = scheduledFor;
+  // Leaving "scheduled" for any other status (published/draft) — clear the
+  // stale scheduledFor so the article doesn't carry a leftover future date
+  // that no longer means anything.
+  if (status !== undefined && status !== "scheduled") article.scheduledFor = null;
   if (newsType !== undefined) article.newsType = newsType;
   if (readTime !== undefined) article.readTime = readTime;
   if (date !== undefined) article.date = date;
@@ -141,6 +172,14 @@ const updateArticle = asyncHandler(async (req, res) => {
     await logActivity({
       type: "article.published",
       message: `published the article "${article.title}"`,
+      req,
+      entityId: article._id,
+      entityType: "Article",
+    });
+  } else if (article.status === "scheduled") {
+    await logActivity({
+      type: "article.updated",
+      message: `scheduled the article "${article.title}" for ${new Date(article.scheduledFor).toLocaleString()}`,
       req,
       entityId: article._id,
       entityType: "Article",
@@ -181,6 +220,11 @@ const deleteArticle = asyncHandler(async (req, res) => {
 // @route   GET /api/articles
 // @access  Public
 const getPublishedArticles = asyncHandler(async (req, res) => {
+  // Defensive safety net: promote any "scheduled" articles whose time has
+  // already passed before we read, so they show up immediately even if
+  // the recurring timer in server.js hasn't ticked yet.
+  await publishDueScheduledArticles();
+
   const { category, author, search, limit = 20, page = 1 } = req.query;
   const filter = { status: "published" };
   if (category) filter.category = category;
@@ -204,6 +248,8 @@ const getPublishedArticles = asyncHandler(async (req, res) => {
 // @route   GET /api/categories/:slug/articles
 // @access  Public
 const getArticlesByCategory = asyncHandler(async (req, res) => {
+  await publishDueScheduledArticles();
+
   const category = await Category.findOne({ slug: req.params.slug, isActive: true });
   if (!category) throw new ApiError(404, "Category not found");
 
@@ -218,6 +264,8 @@ const getArticlesByCategory = asyncHandler(async (req, res) => {
 // @route   GET /api/articles/:slug
 // @access  Public
 const getArticleBySlug = asyncHandler(async (req, res) => {
+  await publishDueScheduledArticles();
+
   const article = await Article.findOneAndUpdate(
     { slug: req.params.slug, status: "published" },
     { $inc: { views: 1 } },
